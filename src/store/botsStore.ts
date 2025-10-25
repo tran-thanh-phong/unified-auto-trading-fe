@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import type { Bot } from '../types';
-import { supabase } from '../lib/supabase';
+import { botsService } from '../api/services';
 
 interface BotsState {
   bots: Bot[];
@@ -18,23 +18,13 @@ export const useBotsStore = create<BotsState>((set, get) => ({
   fetchBots: async () => {
     set({ loading: true });
     try {
-      const { data, error } = await supabase
-        .from('bots')
-        .select(`
-          *,
-          strategies (name)
-        `)
-        .order('created_at', { ascending: false });
+      const response = await botsService.getAll();
 
-      if (error) throw error;
+      if (!response.success || !response.data) {
+        throw new Error(response.error?.message || 'Failed to fetch bots');
+      }
 
-      const botsWithStrategy = data?.map((bot: any) => ({
-        ...bot,
-        strategy_name: bot.strategies?.name,
-        exchange: bot.connector_id ? 'binance' : 'paper',
-      })) || [];
-
-      set({ bots: botsWithStrategy, loading: false });
+      set({ bots: response.data, loading: false });
     } catch (error) {
       console.error('Error fetching bots:', error);
       set({ loading: false });
@@ -43,19 +33,11 @@ export const useBotsStore = create<BotsState>((set, get) => ({
 
   addBot: async (bot) => {
     try {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) throw new Error('Not authenticated');
+      const response = await botsService.create(bot);
 
-      const { error } = await supabase
-        .from('bots')
-        .insert({
-          ...bot,
-          user_id: user.id,
-        })
-        .select()
-        .single();
-
-      if (error) throw error;
+      if (!response.success) {
+        throw new Error(response.error?.message || 'Failed to create bot');
+      }
 
       await get().fetchBots();
     } catch (error) {
@@ -66,12 +48,11 @@ export const useBotsStore = create<BotsState>((set, get) => ({
 
   updateBot: async (id, updates) => {
     try {
-      const { error } = await supabase
-        .from('bots')
-        .update({ ...updates, updated_at: new Date().toISOString() })
-        .eq('id', id);
+      const response = await botsService.update(id, updates);
 
-      if (error) throw error;
+      if (!response.success) {
+        throw new Error(response.error?.message || 'Failed to update bot');
+      }
 
       await get().fetchBots();
     } catch (error) {
@@ -82,9 +63,11 @@ export const useBotsStore = create<BotsState>((set, get) => ({
 
   deleteBot: async (id) => {
     try {
-      const { error } = await supabase.from('bots').delete().eq('id', id);
+      const response = await botsService.delete(id);
 
-      if (error) throw error;
+      if (!response.success) {
+        throw new Error(response.error?.message || 'Failed to delete bot');
+      }
 
       set((state) => ({
         bots: state.bots.filter((bot) => bot.id !== id),

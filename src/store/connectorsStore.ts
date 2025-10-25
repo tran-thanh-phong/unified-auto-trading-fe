@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import type { Connector } from '../types';
-import { supabase } from '../lib/supabase';
+import { connectorsService } from '../api/services';
 
 interface ConnectorsState {
   connectors: Connector[];
@@ -19,14 +19,13 @@ export const useConnectorsStore = create<ConnectorsState>((set, get) => ({
   fetchConnectors: async () => {
     set({ loading: true });
     try {
-      const { data, error } = await supabase
-        .from('connectors')
-        .select('*')
-        .order('created_at', { ascending: false });
+      const response = await connectorsService.getAll();
 
-      if (error) throw error;
+      if (!response.success || !response.data) {
+        throw new Error(response.error?.message || 'Failed to fetch connectors');
+      }
 
-      set({ connectors: data || [], loading: false });
+      set({ connectors: response.data, loading: false });
     } catch (error) {
       console.error('Error fetching connectors:', error);
       set({ loading: false });
@@ -35,20 +34,11 @@ export const useConnectorsStore = create<ConnectorsState>((set, get) => ({
 
   addConnector: async (connector) => {
     try {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) throw new Error('Not authenticated');
+      const response = await connectorsService.create(connector);
 
-      const { error } = await supabase
-        .from('connectors')
-        .insert({
-          ...connector,
-          user_id: user.id,
-          status: 'connected',
-        })
-        .select()
-        .single();
-
-      if (error) throw error;
+      if (!response.success) {
+        throw new Error(response.error?.message || 'Failed to create connector');
+      }
 
       await get().fetchConnectors();
     } catch (error) {
@@ -59,12 +49,11 @@ export const useConnectorsStore = create<ConnectorsState>((set, get) => ({
 
   updateConnector: async (id, updates) => {
     try {
-      const { error } = await supabase
-        .from('connectors')
-        .update(updates)
-        .eq('id', id);
+      const response = await connectorsService.update(id, updates);
 
-      if (error) throw error;
+      if (!response.success) {
+        throw new Error(response.error?.message || 'Failed to update connector');
+      }
 
       await get().fetchConnectors();
     } catch (error) {
@@ -75,9 +64,11 @@ export const useConnectorsStore = create<ConnectorsState>((set, get) => ({
 
   deleteConnector: async (id) => {
     try {
-      const { error } = await supabase.from('connectors').delete().eq('id', id);
+      const response = await connectorsService.delete(id);
 
-      if (error) throw error;
+      if (!response.success) {
+        throw new Error(response.error?.message || 'Failed to delete connector');
+      }
 
       set((state) => ({
         connectors: state.connectors.filter((c) => c.id !== id),
@@ -90,21 +81,26 @@ export const useConnectorsStore = create<ConnectorsState>((set, get) => ({
 
   testConnection: async (id) => {
     try {
-      await new Promise(resolve => setTimeout(resolve, 1000));
-      const success = Math.random() > 0.3;
+      const response = await connectorsService.testConnection(id);
 
-      if (success) {
+      if (!response.success || !response.data) {
+        await get().updateConnector(id, { status: 'error' });
+        return false;
+      }
+
+      if (response.data.success) {
         await get().updateConnector(id, {
           status: 'connected',
           last_used: new Date().toISOString(),
         });
+        return true;
       } else {
         await get().updateConnector(id, { status: 'error' });
+        return false;
       }
-
-      return success;
     } catch (error) {
       console.error('Error testing connection:', error);
+      await get().updateConnector(id, { status: 'error' });
       return false;
     }
   },

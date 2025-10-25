@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import type { Strategy } from '../types';
-import { supabase } from '../lib/supabase';
+import { strategiesService } from '../api/services';
 
 interface StrategiesState {
   strategies: Strategy[];
@@ -18,14 +18,13 @@ export const useStrategiesStore = create<StrategiesState>((set, get) => ({
   fetchStrategies: async () => {
     set({ loading: true });
     try {
-      const { data, error } = await supabase
-        .from('strategies')
-        .select('*')
-        .order('created_at', { ascending: false });
+      const response = await strategiesService.getAll();
 
-      if (error) throw error;
+      if (!response.success || !response.data) {
+        throw new Error(response.error?.message || 'Failed to fetch strategies');
+      }
 
-      set({ strategies: data || [], loading: false });
+      set({ strategies: response.data, loading: false });
     } catch (error) {
       console.error('Error fetching strategies:', error);
       set({ loading: false });
@@ -34,19 +33,11 @@ export const useStrategiesStore = create<StrategiesState>((set, get) => ({
 
   addStrategy: async (strategy) => {
     try {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) throw new Error('Not authenticated');
+      const response = await strategiesService.create(strategy);
 
-      const { error } = await supabase
-        .from('strategies')
-        .insert({
-          ...strategy,
-          user_id: user.id,
-        })
-        .select()
-        .single();
-
-      if (error) throw error;
+      if (!response.success) {
+        throw new Error(response.error?.message || 'Failed to create strategy');
+      }
 
       await get().fetchStrategies();
     } catch (error) {
@@ -57,12 +48,11 @@ export const useStrategiesStore = create<StrategiesState>((set, get) => ({
 
   updateStrategy: async (id, updates) => {
     try {
-      const { error } = await supabase
-        .from('strategies')
-        .update({ ...updates, updated_at: new Date().toISOString() })
-        .eq('id', id);
+      const response = await strategiesService.update(id, updates);
 
-      if (error) throw error;
+      if (!response.success) {
+        throw new Error(response.error?.message || 'Failed to update strategy');
+      }
 
       await get().fetchStrategies();
     } catch (error) {
@@ -73,9 +63,11 @@ export const useStrategiesStore = create<StrategiesState>((set, get) => ({
 
   deleteStrategy: async (id) => {
     try {
-      const { error } = await supabase.from('strategies').delete().eq('id', id);
+      const response = await strategiesService.delete(id);
 
-      if (error) throw error;
+      if (!response.success) {
+        throw new Error(response.error?.message || 'Failed to delete strategy');
+      }
 
       set((state) => ({
         strategies: state.strategies.filter((s) => s.id !== id),
